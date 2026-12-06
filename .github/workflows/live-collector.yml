@@ -20,6 +20,11 @@ on:
         required: false
         default: "19800"
         type: string
+      date:
+        description: "대상 날짜 YYYY-MM-DD(비우면 오늘 KST). 넘겨받는 다음 실행은 오늘 날짜로 돈다"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -110,13 +115,16 @@ jobs:
           # 5.5 h budget: setup + this budget + the final steps stay inside timeout-minutes with room for a
           # game-end reconcile.
           DEADLINE: ${{ inputs.deadline || '19800' }}
+          TARGET_DATE: ${{ inputs.date || '' }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.once }}" == "true" ]]; then
             python live_collector.py --once
             exit $?
           fi
+          args=(--deadline "$DEADLINE" --stall-timeout 5400)
+          if [[ -n "$TARGET_DATE" ]]; then args+=(--date "$TARGET_DATE"); fi
           set +e
-          python live_collector.py --deadline "$DEADLINE" --stall-timeout 5400
+          python live_collector.py "${args[@]}"
           code=$?
           set -e
           if [[ $code -eq 75 ]]; then

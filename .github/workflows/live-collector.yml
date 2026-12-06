@@ -2,7 +2,9 @@ name: KBL Live Collector
 
 on:
   schedule:
-    # KST 12:07 / 17:07 / 22:07. Overlap covers the <6h runner handoff.
+    # KST 12:07 / 17:07 / 22:07. These are only entry points: scheduled runs arrive hours late (up to 9 h on
+    # 12/4-12/6), so a run that cannot follow today's games to the end hands off - the collector exits 75 and
+    # the step after it dispatches the next run, which starts on time.
     - cron: "7 3 * * *"
     - cron: "7 8 * * *"
     - cron: "7 13 * * *"
@@ -13,18 +15,26 @@ on:
         required: true
         default: true
         type: boolean
+      deadline:
+        description: "수집기 실행 예산(초). 넘겨주기 점검할 때만 줄인다"
+        required: false
+        default: "19800"
+        type: string
 
 permissions:
   contents: read
+  actions: write # the handoff step dispatches this workflow (a GITHUB_TOKEN dispatch does start a new run)
 
 concurrency:
-  group: live-collector-${{ github.event.schedule || 'manual' }}
+  # One collector at a time. A late scheduled run waits behind the running one (only the newest waiting run is
+  # kept) and the handoff run takes over the moment the current job ends. One-shot checks stay separate.
+  group: live-collector${{ github.event_name == 'workflow_dispatch' && inputs.once && '-once' || '' }}
   cancel-in-progress: false
 
 env:
   SOURCE_REPOSITORY: onnebang/kbl_realdata
   # 비공개 저장소의 검토 완료 커밋만 실행한다(읽기 전용 deploy key로 체크아웃). 수집기 변경을 배포할 때 두 workflow를 함께 올릴 것.
-  SOURCE_REF: 6737f146137209b959ec32ed9f69db70a15416ca
+  SOURCE_REF: 04ce991cac25e904bd3e93d33ee1439614ef6643
 
 jobs:
   collect:
@@ -90,18 +100,46 @@ jobs:
         run: python tools/setup_mobile_push.py --apply
 
       - name: Run live collector
+        id: collect
         working-directory: source/tools
         shell: bash
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           REVALIDATE_TOKEN: ${{ secrets.REVALIDATE_TOKEN }}
           PYTHONUNBUFFERED: "1"
+          # 5.5 h budget: setup + this budget + the final steps stay inside timeout-minutes with room for a
+          # game-end reconcile.
+          DEADLINE: ${{ inputs.deadline || '19800' }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.once }}" == "true" ]]; then
             python live_collector.py --once
-          else
-            python live_collector.py --max-runtime 20700 --stall-timeout 5400
+            exit $?
           fi
+          set +e
+          python live_collector.py --deadline "$DEADLINE" --stall-timeout 5400
+          code=$?
+          set -e
+          if [[ $code -eq 75 ]]; then
+            echo "handoff=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit $code
+
+      - name: Hand off to the next collector run
+        if: steps.collect.outputs.handoff == '1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh workflow run live-collector.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f once=false; then
+              echo "Dispatched the next collector run; it starts when this job ends."
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          echo "::error::Could not dispatch the next collector run; only late scheduled runs remain."
+          exit 1
 
       - name: Retry unexpired result and score deliveries
         if: always() && env.KBL_FAVORITE_PUSH_ENABLED == '1'

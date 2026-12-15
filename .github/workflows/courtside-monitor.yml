@@ -38,7 +38,7 @@ jobs:
           auth=()
           if [ -n "$BYPASS" ]; then auth=(-H "x-courtside-smoke: $BYPASS"); fi
           echo "대상: $BASE (우회 시크릿 $([ -n "$BYPASS" ] && echo 있음 || echo 없음))"
-          health=$(curl -s --max-time 30 --retry 2 --retry-delay 5 "${auth[@]}" "$BASE/api/health")
+          health=$(curl -s --max-time 30 --retry 2 --retry-all-errors --retry-delay 5 "${auth[@]}" "$BASE/api/health")
           if echo "$health" | jq -e '.probe == "ok" and .keyMatchesProject == true' > /dev/null 2>&1; then
             echo "health ok  커밋 $(echo "$health" | jq -r '.commit // "?"')"
           else
@@ -46,7 +46,7 @@ jobs:
           fi
           for p in / /preseason /teams /players /coaches /leaderboards/season /players/290790 /teams/66 /games/S47G03N18; do
             body=$(mktemp)
-            code=$(curl -s --max-time 60 --retry 2 --retry-delay 5 "${auth[@]}" -o "$body" -w "%{http_code}" "$BASE$p")
+            code=$(curl -s --max-time 60 --retry 2 --retry-all-errors --retry-delay 5 "${auth[@]}" -o "$body" -w "%{http_code}" "$BASE$p")
             size=$(wc -c < "$body")
             if [ "$code" != "200" ]; then
               echo "::error::$p HTTP $code"; fail=1
@@ -62,7 +62,7 @@ jobs:
           for check in "/players/291488?rate=perGame|합계 ÷ 실제 출전 경기 수" "/games/S49G01N50?tab=playbyplay|코트 위 5대5 라인업"; do
             p=${check%%|*}; mark=${check#*|}
             body=$(mktemp)
-            code=$(curl -s --max-time 60 --retry 2 --retry-delay 5 "${auth[@]}" -o "$body" -w "%{http_code}" "$BASE$p")
+            code=$(curl -s --max-time 60 --retry 2 --retry-all-errors --retry-delay 5 "${auth[@]}" -o "$body" -w "%{http_code}" "$BASE$p")
             if [ "$code" != "200" ]; then
               echo "::error::$p HTTP $code"; fail=1
               if [ "$code" = "429" ]; then blocked=1; fi

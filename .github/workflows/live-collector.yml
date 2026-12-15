@@ -39,7 +39,7 @@ concurrency:
 env:
   SOURCE_REPOSITORY: onnebang/kbl_realdata
   # 비공개 저장소의 검토 완료 커밋만 실행한다(읽기 전용 deploy key로 체크아웃). 수집기 변경을 배포할 때 두 workflow를 함께 올릴 것.
-  SOURCE_REF: 3068af883a358098fe7f9dbd0bbddca91ef918ad
+  SOURCE_REF: 51416499cccf6d52479c7aa1cbece9c5094b57ac
 
 jobs:
   collect:
@@ -104,6 +104,35 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python tools/setup_mobile_push.py --apply
 
+      - name: Check the APNs key (one-shot runs only)
+        if: github.event_name == 'workflow_dispatch' && inputs.once
+        working-directory: source/tools
+        shell: bash
+        env:
+          APNS_TEAM_ID: ${{ secrets.APNS_TEAM_ID }}
+          APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
+          APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}
+        run: |
+          python - <<'PY'
+          # Sends to a made-up token: Apple answers 400 BadDeviceToken when it accepts the key, 403 when it does not.
+          import time
+          import ios_live_push as push
+          from ios_live_activity_payload import build_payload, headers
+          if not push.configured():
+              print('APNs key not set; iPhone Live Activity pushes stay off.')
+          else:
+              state = {'homeScore': 0, 'awayScore': 0, 'quarter': '진행 중', 'clock': '', 'homeWinProb': -1, 'delayed': False, 'ended': False}
+              payload = build_payload(state, int(time.time()))
+              try:
+                  results = push.run_sender([{'token': 'a' * 64, 'sandbox': box, 'headers': headers(payload), 'payload': payload} for box in (False, True)])
+              except RuntimeError as error:
+                  raise SystemExit(f'::error::APNs key check failed: {error}')
+              print('APNs answers (production, sandbox):', results)
+              if any(r.get('status') != 400 or r.get('reason') != 'BadDeviceToken' for r in results):
+                  raise SystemExit('::error::Apple did not accept the APNs key; check APNS_TEAM_ID, APNS_KEY_ID and APNS_PRIVATE_KEY.')
+              print('APNs key accepted.')
+          PY
+
       - name: Run live collector
         id: collect
         working-directory: source/tools
@@ -111,6 +140,10 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           REVALIDATE_TOKEN: ${{ secrets.REVALIDATE_TOKEN }}
+          # Empty until the Apple key is registered: iPhone Live Activity pushes are then off.
+          APNS_TEAM_ID: ${{ secrets.APNS_TEAM_ID }}
+          APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
+          APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}
           PYTHONUNBUFFERED: "1"
           # 5.5 h budget: setup + this budget + the final steps stay inside timeout-minutes with room for a
           # game-end reconcile.

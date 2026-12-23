@@ -5,7 +5,8 @@ on:
     # KST 12:15 (03:15 UTC) 오늘의 주목 선수 / KST 19:15 (10:15 UTC) 오늘의 팀 리포트
     - cron: "15 3 * * *"
     - cron: "15 10 * * *"
-    # 기념일 알림 전용(KST 06:43). 예약이 3~5시간 밀려 실제로는 오전 9~12시에 돈다. 09시 전에 돌면 보내지 않고 다음 실행이 보낸다.
+    # KST 06:43 - 예약이 3~5시간 밀려 실제로는 오전 9~12시에 돈다. 기념일과 오늘의 선수를 오전에 보내는 실행이다.
+    # 세 예약 모두 밤(22~09시)에 돌면 아무것도 보내지 않는다(mobile_spotlight.SEND_HOURS). 같은 칸은 DB 기록으로 하루 한 번만 간다.
     - cron: "43 21 * * *"
   workflow_dispatch:
     inputs:
@@ -38,7 +39,7 @@ concurrency:
 
 env:
   SOURCE_REPOSITORY: onnebang/kbl_realdata
-  SOURCE_REF: 98950cad41781d06e3120232e205521384883054
+  SOURCE_REF: f01bccacc9a8b13210f0f74d1971f4ee208fc1f2
 
 jobs:
   spotlight:
@@ -116,8 +117,8 @@ jobs:
           python mobile_anniversary.py "${args[@]}"
 
       - name: Send daily spotlight notification
-        # 기념일 단계가 실패해도 보낸다. 기념일 전용 예약에서는 건너뛴다.
-        if: ${{ github.event.schedule != '43 21 * * *' && (success() || steps.anniversary.conclusion == 'failure') }}
+        # 기념일 단계가 실패해도 보낸다.
+        if: ${{ success() || steps.anniversary.conclusion == 'failure' }}
         working-directory: source/tools
         shell: bash
         env:
